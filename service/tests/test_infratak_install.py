@@ -86,6 +86,59 @@ class CaddyTests(unittest.TestCase):
             aleph_caddy.main(["remove", "--caddyfile", str(caddyfile)])
             self.assertNotIn("aleph", caddyfile.read_text())
 
+    def test_block_refuses_values_that_could_add_directives(self):
+        for host in ("a.example.org {\n}", "a.example.org\nimport x", "a{b}.org", "a.org b.org", "", "-a.org"):
+            self.assertFalse(aleph_caddy.valid_host(host), host)
+            with self.assertRaises(ValueError):
+                aleph_caddy.block(host, "127.0.0.1:8781")
+        for target in ("127.0.0.1:8781 {\n}", "127.0.0.1:8781\nrespond 200", "127.0.0.1", "h:0", "h:70000"):
+            self.assertFalse(aleph_caddy.valid_upstream(target), target)
+            with self.assertRaises(ValueError):
+                aleph_caddy.block("aleph.example.org", target)
+        for host in ("aleph.example.org", "10.0.0.5", "aleph.example.org:8443"):
+            self.assertTrue(aleph_caddy.valid_host(host), host)
+        for target in ("127.0.0.1:8781", "[::1]:8781", "localhost:9000"):
+            self.assertTrue(aleph_caddy.valid_upstream(target), target)
+
+    def test_hostile_service_config_never_reaches_the_caddyfile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "config.json").write_text(json.dumps({
+                "public_url": "https://evil.org {\n respond 200\n}\nx.org",
+                "listen": "127.0.0.1:8781 {\n}\n"}))
+            self.assertIsNone(aleph_caddy.aleph_host(None, tmp))
+            self.assertEqual(aleph_caddy.upstream(tmp), "127.0.0.1:8781")
+            caddyfile = data / "Caddyfile"
+            caddyfile.write_text(INFRATAK_CADDYFILE)
+            self.assertEqual(aleph_caddy.main(["ensure", "--caddyfile", str(caddyfile), "--aleph-data", tmp,
+                                               "--console-dir", str(data / "none")]), 3)
+            self.assertEqual(aleph_caddy.main(["ensure", "--caddyfile", str(caddyfile), "--aleph-data", tmp,
+                                               "--console-dir", str(data / "none"), "--domain", "a.org\n}"]), 3)
+            self.assertEqual(caddyfile.read_text(), INFRATAK_CADDYFILE)
+
+    @unittest.skipUnless(hasattr(os, "symlink") and hasattr(os, "O_NOFOLLOW"), "needs symlinks")
+    def test_symlinked_service_config_is_neither_read_nor_written(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data, victim = Path(tmp) / "data", Path(tmp) / "victim"
+            data.mkdir()
+            victim.write_text(json.dumps({"listen": "127.0.0.1:9999"}))
+            (data / "config.json").symlink_to(victim)
+            self.assertEqual(aleph_caddy.upstream(str(data)), "127.0.0.1:8781")
+            aleph_caddy.update_public_url(str(data), "aleph.example.org")
+            self.assertEqual(json.loads(victim.read_text()), {"listen": "127.0.0.1:9999"})
+            (data / "config.json").unlink()
+            os.link(victim, data / "config.json")
+            aleph_caddy.update_public_url(str(data), "aleph.example.org")
+            self.assertNotIn("public_url", json.loads(victim.read_text()))
+
+    def test_public_url_is_only_filled_in_once(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "config.json").write_text(json.dumps({"listen": "127.0.0.1:8781"}))
+            aleph_caddy.update_public_url(tmp, "aleph.example.org")
+            aleph_caddy.update_public_url(tmp, "other.example.org")
+            config = json.loads((Path(tmp) / "config.json").read_text())
+            self.assertEqual(config, {"listen": "127.0.0.1:8781", "public_url": "https://aleph.example.org"})
+
 
 @unittest.skipUnless(BASH, "needs bash")
 class AppendHookTests(unittest.TestCase):
