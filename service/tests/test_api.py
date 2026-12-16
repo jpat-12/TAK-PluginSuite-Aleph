@@ -9,7 +9,7 @@ from unittest import mock
 
 from aleph_tak import jobs
 from aleph_tak.app import create_app
-from aleph_tak.auth import Signer, sso_signature
+from aleph_tak.auth import LoginLimiter, Signer, sso_signature
 from aleph_tak.formats.datapackage import Entry
 from aleph_tak.layers import LayerResult
 
@@ -173,6 +173,38 @@ class APITests(unittest.TestCase):
         self.assertEqual(good.status_code, 302)
         page = self.client.get("/admin").data.decode()
         self.assertIn("signed in as admin (infra-TAK)", page)
+
+    def test_failed_admin_logins_are_limited_without_sleeping(self):
+        from werkzeug.security import generate_password_hash
+        self.ext["config"].secrets["admin_password_hash"] = generate_password_hash("right")
+        started = time.monotonic()
+        for _ in range(5):
+            self.client.post("/admin/login", data={"password": "wrong"})
+            self.assertIn("Wrong password.", self.client.get("/admin").data.decode())
+        self.client.post("/admin/login", data={"password": "right"})  # limited: not even checked
+        page = self.client.get("/admin").data.decode()
+        self.assertIn("Too many failed sign-ins", page)
+        self.assertNotIn("signed in as admin", page)
+        self.assertLess(time.monotonic() - started, 5)
+        # Someone else behind the same proxy is not locked out by those failures.
+        other = self.app.test_client()
+        other.post("/admin/login", data={"password": "right"}, headers={"X-Forwarded-For": "203.0.113.9"})
+        self.assertIn("signed in as admin", other.get("/admin").data.decode())
+
+    def test_login_limiter_window(self):
+        clock = [1000.0]
+        limiter = LoginLimiter(per_client=3, overall=5, window_s=60, clock=lambda: clock[0])
+        for _ in range(3):
+            self.assertEqual(limiter.retry_after("a"), 0)
+            limiter.failed("a")
+        self.assertGreater(limiter.retry_after("a"), 0)
+        self.assertEqual(limiter.retry_after("b"), 0)
+        limiter.failed("b")
+        limiter.failed("c")
+        self.assertGreater(limiter.retry_after("d"), 0)  # overall cap reached
+        clock[0] += 61
+        self.assertEqual(limiter.retry_after("a"), 0)
+        self.assertEqual(limiter.failures, {})
 
     def test_admin_forms_need_csrf(self):
         key = self.ext["config"].secrets["console_sso_key"]
