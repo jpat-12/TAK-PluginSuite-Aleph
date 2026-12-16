@@ -121,6 +121,30 @@ namespace AlephWinTak.Tests
             Assert.Equal("https://10.0.0.5:8443", AlephClient.NormalizeUrl("https://10.0.0.5:8443"));
         }
 
+        [Theory]
+        [InlineData("Lake-Springfield-test.zip", "Lake-Springfield-test.zip")]
+        [InlineData("../../evil.zip", "evil.zip")]
+        [InlineData("..\\..\\evil.zip", "evil.zip")]
+        [InlineData("C:\\Windows\\evil.zip", "evil.zip")]
+        [InlineData(null, "aleph-j0123456789ab.zip")]
+        [InlineData("..", "aleph-j0123456789ab.zip")]
+        [InlineData(".hidden.zip", "aleph-j0123456789ab.zip")]
+        [InlineData("plugin.exe", "aleph-j0123456789ab.zip")]
+        [InlineData("a b.zip", "aleph-j0123456789ab.zip")]
+        [InlineData("a.zip\n", "aleph-j0123456789ab.zip")]
+        [InlineData("CON.zip", "aleph-j0123456789ab.zip")]
+        public void PackageNameIsReducedToASafeBasename(string server, string expected) =>
+            Assert.Equal(expected, AlephClient.SafePackageName(server, "j0123456789ab"));
+
+        [Fact]
+        public void PackagePathStaysInsideTheDownloadDir()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "aleph-dl");
+            Assert.Equal(Path.Combine(Path.GetFullPath(dir), "a.zip"), AlephClient.PathInside(dir, "a.zip"));
+            foreach (var bad in new[] { "../a.zip", "sub/a.zip", "..", "." })
+                Assert.Throws<IOException>(() => AlephClient.PathInside(dir, bad));
+        }
+
         [Fact]
         public void AreaMatchesServiceWithinOnePercent() =>
             // The service measures this as 1.883 km² (live Lake Springfield capture).
