@@ -67,9 +67,10 @@ public final class PackageDownloader {
 
     public static File download(AlephClient client, Models.Job job, File dir, Listener listener, AtomicBoolean cancel)
             throws IOException {
-        File target = new File(dir, job.packageFile);
+        String name = PackageFiles.safeName(job.packageFile, job.id);
+        File target = PackageFiles.inside(dir, name);
         if (target.isFile() && job.packageSha256.equalsIgnoreCase(sha256(target))) return target;
-        File part = new File(dir, job.packageFile + ".part");
+        File part = PackageFiles.inside(dir, name + ".part");
         long have = part.isFile() ? part.length() : 0;
 
         HttpURLConnection connection = client.openPackage(job.id);

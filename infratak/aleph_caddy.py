@@ -17,7 +17,9 @@ in Aleph's venv.
 import argparse
 import json
 import os
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -37,36 +39,79 @@ def find_console_dir():
     return None
 
 
-def read_json(path):
+# Every value that reaches the Caddyfile must match one of these. Some come from the service's
+# own config.json (writable by the aleph-tak user and, for public_url, by the web admin page),
+# and this script runs as root — so a value with a newline or brace could add Caddy directives.
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_PORT = r"(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])"
+HOST_RE = re.compile(rf"(?=[A-Za-z0-9.-]{{1,253}}(?::[0-9]+)?$){_LABEL}(?:\.{_LABEL})*(?::{_PORT})?")
+UPSTREAM_RE = re.compile(rf"(?:{_LABEL}(?:\.{_LABEL})*|\[[0-9A-Fa-f:.]{{2,45}}\]):{_PORT}")
+
+
+def valid_host(value):
+    return isinstance(value, str) and HOST_RE.fullmatch(value) is not None
+
+
+def valid_upstream(value):
+    return isinstance(value, str) and UPSTREAM_RE.fullmatch(value) is not None
+
+
+def _open_regular(path, flags, trusted_owner):
+    """Open without following a symlink; refuse anything but a plain, singly-linked file.
+    trusted_owner: also refuse files not owned by root (or by us, for unprivileged tests)."""
+    fd = os.open(path, flags | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
     try:
-        with open(path, encoding="utf-8") as stream:
-            return json.load(stream)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise OSError(f"{path} is not a regular file")
+        if trusted_owner and hasattr(os, "geteuid") and info.st_uid not in (0, os.geteuid()):
+            raise OSError(f"{path} is not owned by root")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def read_json(path, trusted_owner=False):
+    try:
+        with os.fdopen(_open_regular(path, os.O_RDONLY, trusted_owner), encoding="utf-8") as stream:
+            value = json.load(stream)
+        return value if isinstance(value, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
 def aleph_host(console_dir=None, aleph_data=DEFAULT_ALEPH_DATA, override=None):
     """Same rule as infra-TAK's _get_service_domain: `aleph_domain` override (a bare label gets
-    the base FQDN appended), else aleph.<fqdn>."""
-    settings = read_json(os.path.join(console_dir, ".config", "settings.json")) if console_dir else {}
-    fqdn = (settings.get("fqdn") or "").strip()
-    custom = (override or settings.get("aleph_domain") or "").strip()
+    the base FQDN appended), else aleph.<fqdn>.
+    The result is None unless it is a plain hostname[:port] (see HOST_RE)."""
+    settings = read_json(os.path.join(console_dir, ".config", "settings.json"), trusted_owner=True) if console_dir else {}
+    fqdn = str(settings.get("fqdn") or "").strip()
+    custom = str(override or settings.get("aleph_domain") or "").strip()
     if custom:
-        return custom if "." in custom or not fqdn else f"{custom}.{fqdn}"
-    if fqdn:
-        return f"aleph.{fqdn}"
-    public = read_json(os.path.join(aleph_data, "config.json")).get("public_url", "")
-    return public.split("://", 1)[-1].strip("/") or None
+        host = custom if "." in custom or not fqdn else f"{custom}.{fqdn}"
+    elif fqdn:
+        host = f"aleph.{fqdn}"
+    else:
+        public = str(read_json(os.path.join(aleph_data, "config.json")).get("public_url") or "")
+        host = public.split("://", 1)[-1].strip("/")
+    return host if valid_host(host) else None
 
 
 def upstream(aleph_data=DEFAULT_ALEPH_DATA):
-    return read_json(os.path.join(aleph_data, "config.json")).get("listen") or "127.0.0.1:8781"
+    """The service's listen address, or the default if it is missing or not a plain host:port."""
+    listen = read_json(os.path.join(aleph_data, "config.json")).get("listen")
+    return listen if valid_upstream(listen) else "127.0.0.1:8781"
 
 
 def block(host, target):
     # Not behind Authentik forward_auth on purpose: ATAK authenticates with Aleph bearer tokens,
     # browsers with signed links, and /admin with the console's SSO — forward_auth would lock
     # out the phones. Long timeouts: package downloads over field LTE can take many minutes.
+    if not valid_host(host):
+        raise ValueError(f"refusing to write Caddy site address {host!r}: not a plain hostname[:port]")
+    if not valid_upstream(target):
+        raise ValueError(f"refusing to write Caddy upstream {target!r}: not host:port")
     return "\n".join([
         BEGIN,
         f"{host} {{",
@@ -132,19 +177,37 @@ def write_and_reload(path, new_text, reload):
 
 
 def update_public_url(aleph_data, host):
-    """Point the service's signed links at the public host, unless an admin already chose one."""
+    """Point the service's signed links at the public host, unless an admin already chose one.
+
+    The data dir belongs to the service user and this runs as root, so never follow a symlink
+    or hard link there: write the existing file in place through a checked descriptor, or
+    create a new one exclusively."""
     path = os.path.join(aleph_data, "config.json")
-    config = read_json(path)
-    if config.get("public_url") or not host or not os.path.isdir(aleph_data):
+    if not valid_host(host) or not os.path.isdir(aleph_data) or os.path.islink(aleph_data):
         return
-    config["public_url"] = f"https://{host}"
-    stat = os.stat(aleph_data)
-    with open(path, "w", encoding="utf-8") as stream:
-        json.dump(config, stream, indent=2)
     try:
-        os.chown(path, stat.st_uid, stat.st_gid)
-    except (AttributeError, PermissionError):
-        pass
+        fd = _open_regular(path, os.O_RDWR, trusted_owner=False)
+    except FileNotFoundError:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o640)
+    except OSError as error:
+        print(f"[aleph-tak] public_url not set: {error}", file=sys.stderr)
+        return
+    with os.fdopen(fd, "r+", encoding="utf-8") as stream:
+        try:
+            config = json.loads(stream.read() or "{}")
+        except ValueError:
+            return
+        if not isinstance(config, dict) or config.get("public_url"):
+            return
+        config["public_url"] = f"https://{host}"
+        stream.seek(0)
+        stream.truncate()
+        json.dump(config, stream, indent=2)
+        owner = os.stat(aleph_data)
+        try:
+            os.fchown(stream.fileno(), owner.st_uid, owner.st_gid)
+        except (AttributeError, PermissionError):
+            pass
 
 
 def main(argv=None):
@@ -171,9 +234,14 @@ def main(argv=None):
         print(f"[aleph-tak] caddy: {write_and_reload(args.caddyfile, strip(text), args.reload)}")
         return 0
     if not host:
-        print("[aleph-tak] No base FQDN in infra-TAK settings and no --domain; set one on the Caddy page.")
+        print("[aleph-tak] No valid hostname from infra-TAK settings or --domain; set the base FQDN on the Caddy page.")
         return 3
-    print(f"[aleph-tak] caddy {host}: {write_and_reload(args.caddyfile, ensure(text, block(host, upstream(args.aleph_data))), args.reload)}")
+    try:
+        new_block = block(host, upstream(args.aleph_data))
+    except ValueError as error:
+        print(f"[aleph-tak] {error}", file=sys.stderr)
+        return 4
+    print(f"[aleph-tak] caddy {host}: {write_and_reload(args.caddyfile, ensure(text, new_block), args.reload)}")
     update_public_url(args.aleph_data, host)
     return 0
 

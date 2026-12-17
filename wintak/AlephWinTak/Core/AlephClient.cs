@@ -7,6 +7,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
@@ -107,7 +108,7 @@ namespace AlephWinTak.Core
                                                        CancellationToken cancel)
         {
             Directory.CreateDirectory(directory);
-            string target = Path.Combine(directory, job.PackageFile);
+            string target = PathInside(directory, SafePackageName(job.PackageFile, job.Id));
             if (File.Exists(target) && Sha256(target).Equals(job.PackageSha256, StringComparison.OrdinalIgnoreCase)) return target;
             string part = target + ".part";
             long have = File.Exists(part) ? new FileInfo(part).Length : 0;
@@ -163,6 +164,34 @@ namespace AlephWinTak.Core
             if (File.Exists(target)) File.Delete(target);
             File.Move(part, target);
             return target;
+        }
+
+        // What the service produces (a slug + ".zip"), with a little slack: no separators, no leading dot.
+        private static readonly Regex SafePackage = new Regex(@"^[A-Za-z0-9_-][A-Za-z0-9._-]{0,99}\.zip\z");
+        private static readonly Regex WindowsDevice = new Regex(@"^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.|\z)", RegexOptions.IgnoreCase);
+
+        /// <summary>
+        /// The package's file name comes from the server's job record: keep only a basename that
+        /// passes the allowlist, else name it after the job id.
+        /// </summary>
+        public static string SafePackageName(string serverName, string jobId)
+        {
+            string name = serverName ?? "";
+            name = name.Substring(Math.Max(name.LastIndexOf('/'), name.LastIndexOf('\\')) + 1);
+            if (SafePackage.IsMatch(name) && !name.Contains("..") && !WindowsDevice.IsMatch(name)) return name;
+            string id = Regex.Replace(jobId ?? "", "[^A-Za-z0-9_-]", "");
+            if (id.Length > 40) id = id.Substring(0, 40);
+            return "aleph-" + (id.Length == 0 ? "package" : id) + ".zip";
+        }
+
+        /// <summary><paramref name="directory"/>\<paramref name="name"/>, refused unless it resolves directly inside it.</summary>
+        public static string PathInside(string directory, string name)
+        {
+            string root = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string full = Path.GetFullPath(Path.Combine(root, name));
+            if (!string.Equals(Path.GetDirectoryName(full), root, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Refusing to write outside " + root + ": " + name);
+            return full;
         }
 
         internal static string Sha256(string path)

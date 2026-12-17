@@ -140,6 +140,55 @@ class Signer:
         return f"exp={expires}&sig={signature}"
 
 
+class LoginLimiter:
+    """Counts failed password sign-ins without ever making a request thread wait.
+
+    A client with `per_client` failures inside `window_s` is turned away at once until the
+    oldest one ages out; `overall` caps failures from everyone, so rotating addresses doesn't
+    help either. While limited the password isn't even checked. The console's SSO link is a
+    separate route, so a limited password form never locks an admin out of the console path."""
+
+    def __init__(self, per_client=5, overall=50, window_s=300, clock=time.monotonic):
+        self.per_client, self.overall, self.window_s, self.clock = per_client, overall, window_s, clock
+        self.lock = threading.Lock()
+        self.failures = {}  # client -> [monotonic times], oldest first
+        self.all_failures = []
+
+    def _prune(self, now_s):
+        horizon = now_s - self.window_s
+        self.all_failures = [t for t in self.all_failures if t > horizon]
+        for client in list(self.failures):
+            kept = [t for t in self.failures[client] if t > horizon]
+            if kept:
+                self.failures[client] = kept
+            else:
+                del self.failures[client]
+
+    def retry_after(self, client):
+        """Seconds until `client` may try again; 0 if it may try now."""
+        with self.lock:
+            now_s = self.clock()
+            self._prune(now_s)
+            waits = []
+            mine = self.failures.get(client, [])
+            if len(mine) >= self.per_client:
+                waits.append(mine[-self.per_client] + self.window_s - now_s)
+            if len(self.all_failures) >= self.overall:
+                waits.append(self.all_failures[-self.overall] + self.window_s - now_s)
+            return max([0] + [int(w) + 1 for w in waits])
+
+    def failed(self, client):
+        with self.lock:
+            now_s = self.clock()
+            self._prune(now_s)
+            self.failures.setdefault(client, []).append(now_s)
+            self.all_failures.append(now_s)
+
+    def succeeded(self, client):
+        with self.lock:
+            self.failures.pop(client, None)
+
+
 def sso_signature(key, user, expires):
     """Shared with infratak/aleph_infratak.py, which mints these links inside the console."""
     return hmac.new(key.encode(), f"sso\n{user}\n{int(expires)}".encode(), hashlib.sha256).hexdigest()

@@ -14,7 +14,7 @@ from markupsafe import escape
 from werkzeug.security import check_password_hash
 
 from . import __version__
-from .auth import sso_signature
+from .auth import LoginLimiter, sso_signature
 from .config import EDITABLE
 
 SSO_MAX_AGE_S = 120
@@ -132,7 +132,19 @@ def _coerce(form):
     return values
 
 
+def _client_address():
+    """Who is signing in. Behind Caddy the peer is loopback and Caddy sets X-Forwarded-For to
+    the real client (it doesn't trust an incoming one), so take its last entry then."""
+    peer = request.remote_addr or ""
+    forwarded = request.headers.get("X-Forwarded-For", "")
+    if peer in ("127.0.0.1", "::1") and forwarded:
+        return forwarded.split(",")[-1].strip()[:64] or peer
+    return peer
+
+
 def register(app):
+    limiter = app.extensions.setdefault("aleph_login_limiter", LoginLimiter())
+
     @app.get("/admin")
     def admin_page():
         ext = _ext()
@@ -145,12 +157,20 @@ def register(app):
 
     @app.post("/admin/login")
     def admin_login():
+        # Failures are rate-limited by count, never by sleeping: a sleep holds a server thread
+        # per attempt, so a burst of bad passwords would starve every other request.
+        client = _client_address()
+        wait = limiter.retry_after(client)
+        if wait:
+            session["admin_error"] = f"Too many failed sign-ins. Try again in {wait} s."
+            return redirect(url_for("admin_page"))
         stored = _ext()["config"].secrets.get("admin_password_hash")
         if stored and check_password_hash(stored, request.form.get("password", "")):
+            limiter.succeeded(client)
             session.clear()
             session["admin_user"] = "admin"
         else:
-            time.sleep(1)  # blunt brute force without lockout state
+            limiter.failed(client)
             session["admin_error"] = "Wrong password."
         return redirect(url_for("admin_page"))
 
