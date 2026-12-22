@@ -109,7 +109,7 @@ def extract(pbf_path, polygon, cancel):
     nodes, _, _ = pbf.select(extent(polygon))
     wanted = {identity for identity, way in pbf.selected_ways.items()
               if classify_way(way["tags"], len(way["nodes"]) >= 4 and way["nodes"][0] == way["nodes"][-1])}
-    # Relations (multipolygon lakes, large landuse) are skipped in v1 — see README status table.
+    # Relations (multipolygon lakes, large landuse) are skipped in v1 — see docs/DEVELOPMENT.md status table.
     return pbf.read((nodes, wanted, set()), centers=True)
 
 
