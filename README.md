@@ -50,6 +50,7 @@ they paste the server URL + token into the ATAK plugin.
 
 ```
 VERSION                          one version for service, CloudTAK plugin and APK (PATCH-bump per build)
+OtherDataSets.md                 candidate open datasets + the elevation-in-every-TAK-client plan (not built yet)
 docs/
   API.md                         the /api/v1 contract + package format — every client builds against this
   INFRATAK-COMPATIBILITY.md      why/how it runs on any infra-TAK version; the every-release test
@@ -63,7 +64,7 @@ service/                         the capture service (Python ≥3.10, Flask + wa
     area.py                      area/layer validation and the pre-submit size estimate
     sources.py                   open-data endpoints + attribution (the Google replacements)
     net.py                       per-tile fault-tolerant downloading (one USGS 502 ≠ lost layer)
-    point.py                     point lookup: elevation, nearest address, nearby photos
+    point.py                     point lookup: elevation, street address, nearest place, nearby photos
     auth.py                      bearer tokens (hashed), proxy users, HMAC signed URLs, SSO signature
     config.py                    settings + secrets in the data dir, forward-compatible loading
     layers/                      imagery · elevation · osm · photos — each resumable, run(ctx) → result
@@ -77,7 +78,10 @@ infratak/                        infra-TAK integration (never edits infra-TAK's 
   aleph_caddy.py                 the Caddy site block, below infra-TAK's user-blocks marker
   heal.sh, systemd/              service unit + path unit that re-applies integration after infra-TAK rewrites
 cloudtak/                        CloudTAK plugin
-  plugin/                        web half → api/web/plugins/aleph/ (Vue 3 panel, map previews, point lookup)
+  plugin/                        web half → api/web/plugins/aleph/ (Vue 3 panel, per-dataset map previews
+                                 with tile-failure reload,
+                                 capture-vs-basemap swipe slider in lib/swipe.ts, map legend in
+                                 lib/legend.ts, point lookup)
   server/plugin-aleph.ts         server half → api/routes/: relays JSON with a server-side proxy token
   install.sh                     copies both halves, merges ALEPH_URL/TOKEN into api/.env, rebuilds
   check-in-cloudtak.mjs          runs CloudTAK's own lint + vue-tsc against the plugin
@@ -105,7 +109,7 @@ atak/                            ATAK plugin (Java, ATAK-CIV 5.6 SDK)
 | Feature (plan section) | State | Notes |
 |---|---|---|
 | Phase 0 — open-data sources replace Google | ✅ | Live capture of 1.88 km² at Lake Springfield, IL: 49 NAIP tiles (0.92 m), DTED2 cell 170–178 m, 239 OSM features, 1.26 MB package in 83 s. **Gate met.** |
-| Imagery: USGS NAIP → MBTiles (+ optional COG) | ✅ | Pluggable: admin can set a custom XYZ/ArcGIS source CAP is licensed for |
+| Imagery → MBTiles (+ optional COG) | ✅ | Users pick the source per capture: USGS NAIP (default), USGS Imagery Only (cached, ≤ z16), Sentinel-2 cloudless 2016 (EOX, worldwide 10 m). Admins add more (e.g. state orthoimagery) under *Extra imagery sources*. The two new built-ins aren't tested against the live services yet |
 | Elevation: AWS Terrain Tiles → DTED1/2 + GeoTIFF | ✅ | Byte-exact DTED writer, tested both in Python and against the Java reader |
 | OSM via Geofabrik → KMZ + GeoJSON | ✅ | Ways and named POIs; lines clipped to the area |
 | OSM multipolygon relations (big lakes with islands, large landuse) | ⬜ Deferred | v1 reads closed ways only |
@@ -115,8 +119,8 @@ atak/                            ATAK plugin (Java, ATAK-CIV 5.6 SDK)
 | Phase 1 — job API, auth, estimate, package | ✅ | 50 service tests; resumable Range downloads; per-user jobs; 72 h expiry |
 | infra-TAK integration on any version | ✅ | Hook verified on all 250 infra-TAK releases (v0.1.0 → v10.2.30); Caddy + heal tested locally. **Full `install.sh` not yet run on a real host** |
 | Phase 2 — CloudTAK plugin | 🔧 Built | Passes CloudTAK 13.14.1's lint + `vue-tsc`; not yet run in a live CloudTAK |
-| Phase 3 — ATAK plugin | 🔧 Built | APK builds and its unit tests pass against the 5.6 SDK; needs the airplane-mode device test (docs/VERIFY.md) |
-| Phase 4 — WinTAK plugin | 🔧 Built | Builds against the installed WinTAK 5.6.0.151 with 0 warnings; MEF exports verified; 15 Core tests pass. Uses WinTAK's own rectangle / polygon / existing-shape pickers and import pipeline. Not yet loaded in a running WinTAK |
+| Phase 3 — ATAK plugin | 🔧 Built | APK builds and its unit tests pass against the 5.6 SDK; needs the airplane-mode device test (docs/VERIFY.md). 0.1.4 adds the imagery-source picker, layer descriptions/sizes, Retry missing tiles and street address. Its JVM tests pass, but it hasn't been built against the SDK yet |
+| Phase 4 — WinTAK plugin | 🔧 Built | Builds against the installed WinTAK 5.6.0.151 with 0 warnings; MEF exports verified; 22 Core tests pass. Uses WinTAK's own rectangle / polygon / existing-shape pickers and import pipeline. 0.1.4 adds the same source picker, descriptions, retry and street address. Its Core tests pass, but it hasn't been built against WinTAK yet. Not yet loaded in a running WinTAK |
 | TAK Server Data Sync push, field node, AI terrain brief | ⬜ Phase 5 | Decisions needed (below) |
 | ATAK token onboarding by QR | ⬜ Deferred | Paste URL + token for now |
 
