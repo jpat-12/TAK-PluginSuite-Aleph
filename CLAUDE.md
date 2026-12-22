@@ -12,7 +12,7 @@ Facts an agent needs that the code can't show. Workspace-wide rules: `../CLAUDE.
 ## Versioning
 - Root `VERSION` is the single source: the service reads it, `atak/app/build.gradle` reads it,
   and `cloudtak/plugin/package.json` "version" must match it. Bump **PATCH only** (0.1.0 → 0.1.1)
-  per build unless Jon asks otherwise.
+  per build unless Jon asks otherwise. Add the version to `CHANGELOG.md`.
 - `API_VERSION` (service/aleph_tak/__init__.py) changes only on a breaking /api/v1 change; both
   clients hard-check it (`Models.SUPPORTED_API`, `SUPPORTED_API` in lib/client.ts).
 

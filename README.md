@@ -11,10 +11,10 @@ Android, **WinTAK** on Windows and **CloudTAK** in a web browser. A **data packa
 import. [infra-TAK](https://github.com/takwerx/infra-TAK) is a free toolkit that installs a TAK server and manages it
 from a web page.
 
-> **Status: early (0.1.x).** There is no ready-made download for the ATAK and WinTAK plugins, so you build them. The
+> **Status: early (0.2.0).** There is no ready-made download for the ATAK and WinTAK plugins, so you build them. The
 > capture service has been run on a real area. The full installer hasn't been run on a real server yet, and the plugins
 > haven't been tested on a phone, in a running WinTAK or in a live CloudTAK. Details:
-> [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#status).
+> [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#status). What changed: [CHANGELOG.md](CHANGELOG.md).
 
 ## How it works
 
