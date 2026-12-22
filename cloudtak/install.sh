@@ -5,7 +5,8 @@
 # Both halves are copied into place, because CloudTAK's WEB_PLUGINS clone can't carry a server
 # route (and nests the web entry one level too deep for Vite's `plugins/*/index.ts` glob).
 # Works with both CloudTAK source layouts (detected below):
-#   plugin/                 → app/plugins/aleph/          (13.1xx+)  or api/web/plugins/aleph/ (older)
+#   plugin/                 → app/plugins-local/aleph/    (13.1xx+)  or api/web/plugins/aleph/ (older)
+#                             + app/plugins/aleph.ts, a one-line file that loads it (13.1xx+)
 #   server/plugin-aleph.ts  → api/stateless/routes/       (13.1xx+)  or api/routes/            (older)
 # The Aleph service URL and proxy token are merged into <CloudTAK>/api/.env — a JSON file
 # CloudTAK loads at startup and git ignores, so no core file is edited and infra-TAK's
@@ -43,10 +44,12 @@ CT_DIR="${CT_DIR:-$HOME/CloudTAK}"
 
 # CloudTAK has two source layouts; the plugin code is the same, only where it lands differs.
 #   ≤ ~13.19:  api/web/plugins/<name>/   api/routes/            route imports ../lib/{auth,config}.js
-#   13.1xx+ :  app/plugins/<name>/       api/stateless/routes/  route imports ../../common/auth.js, ../config.js
+#   13.1xx+ :  app/plugins-local/<name>/ api/stateless/routes/  route imports ../../common/auth.js, ../config.js
 if [ -f "$CT_DIR/app/plugin.ts" ] && [ -d "$CT_DIR/api/stateless/routes" ]; then
     LAYOUT="split"
-    WEB_DEST="$CT_DIR/app/plugins/$NAME"
+    # Not app/plugins/<name>/: CloudTAK's .dockerignore (13.116.1+) drops folders there and keeps
+    # only app/plugins/*.ts, so the plugin would be missing from the image without any error.
+    WEB_DEST="$CT_DIR/app/plugins-local/$NAME"
     ROUTE_DEST="$CT_DIR/api/stateless/routes/plugin-aleph.ts"
 elif [ -f "$CT_DIR/api/web/plugin.ts" ] && [ -d "$CT_DIR/api/routes" ]; then
     LAYOUT="legacy"
@@ -83,10 +86,13 @@ PYEOF
 if [ "$ACTION" = "install" ]; then
     : "${ALEPH_URL:?set ALEPH_URL (e.g. https://aleph.example.org)}"
     : "${ALEPH_TOKEN:?set ALEPH_TOKEN (a proxy token: aleph-tak create-token cloudtak proxy)}"
-    rm -rf "$WEB_DEST"
+    # app/plugins/<name>/ is where earlier versions of this script put it; both would load twice.
+    rm -rf "$WEB_DEST" "$CT_DIR/app/plugins/$NAME"
     mkdir -p "$WEB_DEST"
     cp -r "$HERE/plugin/index.ts" "$HERE/plugin/components" "$HERE/plugin/lib" "$WEB_DEST/"
     if [ "$LAYOUT" = "split" ]; then
+        mkdir -p "$CT_DIR/app/plugins"
+        echo "export { default } from '../plugins-local/$NAME/index.ts';" > "$CT_DIR/app/plugins/$NAME.ts"
         sed -e "s#from '../lib/auth.js'#from '../../common/auth.js'#"             -e "s#^import Config from '../lib/config.js';#import type Config from '../config.js';#"             "$HERE/server/plugin-aleph.ts" > "$ROUTE_DEST"
     else
         cp "$HERE/server/plugin-aleph.ts" "$ROUTE_DEST"
@@ -94,7 +100,7 @@ if [ "$ACTION" = "install" ]; then
     edit_env set
     echo "==> Installed web half → $WEB_DEST, server half → $ROUTE_DEST, settings → $ENV_FILE"
 else
-    rm -rf "$CT_DIR/app/plugins/$NAME" "$CT_DIR/api/web/plugins/$NAME"            "$CT_DIR/api/stateless/routes/plugin-aleph.ts" "$CT_DIR/api/routes/plugin-aleph.ts"
+    rm -rf "$CT_DIR/app/plugins-local/$NAME" "$CT_DIR/app/plugins/$NAME.ts" "$CT_DIR/app/plugins/$NAME" "$CT_DIR/api/web/plugins/$NAME"            "$CT_DIR/api/stateless/routes/plugin-aleph.ts" "$CT_DIR/api/routes/plugin-aleph.ts"
     [ -f "$ENV_FILE" ] && edit_env remove
     echo "==> Removed the Aleph plugin from $CT_DIR"
 fi
