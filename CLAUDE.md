@@ -46,4 +46,4 @@ Facts an agent needs that the code can't show. Workspace-wide rules: `../CLAUDE.
   `if __name__ == "__main__":` guard (the service's `python -m aleph_tak` has one).
 - USGS NAIP is an ImageServer (renders per request) and 502s under bursts; imagery uses 4
   workers and tolerates per-tile failures (`net.py`). Don't raise concurrency without testing live.
-- DTED in packages is `ignore="true"` on purpose (see README deviations).
+- DTED in packages is `ignore="true"` on purpose (see docs/DEVELOPMENT.md, deviations).

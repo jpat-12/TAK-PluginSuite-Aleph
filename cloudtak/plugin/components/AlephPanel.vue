@@ -63,39 +63,75 @@
                 <div class='subheader mb-1 mt-3'>
                     2 · Layers
                 </div>
-                <label
+                <div
                     v-for='layer in info.layers'
                     :key='layer'
-                    class='form-check mb-1'
+                    class='mb-2'
                 >
-                    <input
-                        v-model='layers'
-                        class='form-check-input'
-                        type='checkbox'
-                        :value='layer'
-                        @change='refreshEstimate'
-                    >
-                    <span class='form-check-label'>{{ LAYER_LABELS[layer] }}</span>
-                </label>
-                <div
-                    v-if='layers.includes("imagery") && info.imagery'
-                    class='d-flex align-items-center gap-2 small mb-2'
-                >
-                    <span class='text-secondary'>Detail</span>
-                    <select
-                        v-model.number='zoom'
-                        class='form-select form-select-sm w-auto'
-                        @change='refreshEstimate'
-                    >
-                        <option
-                            v-for='z in zoomChoices'
-                            :key='z'
-                            :value='z'
+                    <label class='form-check mb-0'>
+                        <input
+                            v-model='layers'
+                            class='form-check-input'
+                            type='checkbox'
+                            :value='layer'
+                            @change='refreshEstimate'
                         >
-                            z{{ z }} · ~{{ resolution(z) }} m
-                        </option>
-                    </select>
-                    <span class='text-secondary'>{{ info.imagery.name }}</span>
+                        <span class='form-check-label d-flex'>
+                            <span>{{ LAYER_LABELS[layer] }}</span>
+                            <span
+                                v-if='layers.includes(layer) && estimateResult?.layers[layer]'
+                                class='ms-auto text-secondary small'
+                            >≈ {{ mb(estimateResult.layers[layer]?.bytes ?? 0) }}</span>
+                        </span>
+                    </label>
+                    <div class='small text-secondary ms-4'>
+                        {{ layerDescription(layer) }}
+                    </div>
+                    <div
+                        v-if='layer === "imagery" && layers.includes("imagery") && imagerySources.length > 1'
+                        class='ms-4 mt-1 mb-1'
+                    >
+                        <select
+                            v-model='imagerySource'
+                            class='form-select form-select-sm'
+                            aria-label='Imagery source'
+                            @change='onSourceChange'
+                        >
+                            <option
+                                v-for='source in imagerySources'
+                                :key='source.id'
+                                :value='source.id'
+                            >
+                                {{ source.name }} · {{ source.resolution }}
+                            </option>
+                        </select>
+                        <div
+                            v-if='selectedSource'
+                            class='small text-secondary mt-1'
+                        >
+                            {{ selectedSource.description }}
+                            <br>{{ selectedSource.coverage }} · {{ selectedSource.updated }} · {{ selectedSource.licence }}
+                        </div>
+                    </div>
+                    <div
+                        v-if='layer === "imagery" && layers.includes("imagery") && info.imagery'
+                        class='d-flex align-items-center gap-2 small mb-2 ms-4'
+                    >
+                        <span class='text-secondary'>Detail</span>
+                        <select
+                            v-model.number='zoom'
+                            class='form-select form-select-sm w-auto'
+                            @change='refreshEstimate'
+                        >
+                            <option
+                                v-for='z in zoomChoices'
+                                :key='z'
+                                :value='z'
+                            >
+                                z{{ z }} · ~{{ resolution(z) }} m
+                            </option>
+                        </select>
+                    </div>
                 </div>
 
                 <!-- 3. Estimate + submit -->
@@ -193,11 +229,42 @@
                         </div>
                         <div class='btn-list mt-1'>
                             <template v-if='job.state === "complete" && job.links'>
-                                <button
-                                    class='btn btn-sm'
-                                    @click='toggleOnMap(job)'
+                                <div
+                                    class='btn-group'
+                                    role='group'
+                                    aria-label='Datasets shown on the map'
                                 >
-                                    <IconMap :size='14' />&nbsp;{{ shown[job.id] ? "Hide" : "Show" }}
+                                    <button
+                                        v-for='dataset in availableDatasets(job)'
+                                        :key='dataset'
+                                        class='btn btn-sm'
+                                        :class='{ "btn-primary": isOn(job, dataset) }'
+                                        :aria-pressed='isOn(job, dataset)'
+                                        :title='`${isOn(job, dataset) ? "Hide" : "Show"} ${DATASET_LABELS[dataset].toLowerCase()} on the map`'
+                                        @click='toggleDataset(job, dataset)'
+                                    >
+                                        <IconMap
+                                            v-if='dataset === "imagery"'
+                                            :size='14'
+                                        />
+                                        <IconRoad
+                                            v-else-if='dataset === "osm"'
+                                            :size='14'
+                                        />
+                                        <IconCamera
+                                            v-else
+                                            :size='14'
+                                        />&nbsp;{{ DATASET_LABELS[dataset] }}
+                                    </button>
+                                </div>
+                                <button
+                                    v-if='hasMapData(job)'
+                                    class='btn btn-sm'
+                                    :class='{ "btn-primary": compare?.jobId === job.id }'
+                                    title='Turn the area into a slider: capture on one side, base map on the other'
+                                    @click='toggleCompare(job)'
+                                >
+                                    <IconArrowsHorizontal :size='14' />&nbsp;Compare
                                 </button>
                                 <a
                                     class='btn btn-sm'
@@ -215,11 +282,49 @@
                                 <IconRefresh :size='14' />&nbsp;Retry
                             </button>
                             <button
+                                v-else-if='job.state === "complete" && failedTiles(job)'
+                                class='btn btn-sm btn-warning'
+                                :title='`${failedTiles(job)} imagery tiles failed to download even after an automatic retry; this fetches only those`'
+                                @click='retry(job)'
+                            >
+                                <IconRefresh :size='14' />&nbsp;Retry {{ failedTiles(job) }} missing tiles
+                            </button>
+                            <button
                                 class='btn btn-sm btn-ghost-danger'
                                 @click='remove(job)'
                             >
                                 <IconTrash :size='14' />
                             </button>
+                        </div>
+                        <div
+                            v-if='tileTrouble.includes(job.id)'
+                            class='d-flex align-items-center gap-2 small text-warning mt-1'
+                        >
+                            <span>Some imagery tiles didn't load on the map, even after an automatic reload.</span>
+                            <button
+                                class='btn btn-sm ms-auto flex-shrink-0'
+                                @click='reloadTiles(job.id)'
+                            >
+                                <IconRefresh :size='14' />&nbsp;Reload tiles
+                            </button>
+                        </div>
+                        <div
+                            v-if='compare?.jobId === job.id'
+                            class='mt-2'
+                        >
+                            <input
+                                class='form-range'
+                                type='range'
+                                min='0'
+                                max='100'
+                                aria-label='Capture / base map divider'
+                                :value='Math.round(compare.fraction * 100)'
+                                @input='onCompareInput'
+                            >
+                            <div class='d-flex small text-secondary'>
+                                <span>◀ More base map</span>
+                                <span class='ms-auto'>More capture ▶</span>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -233,7 +338,7 @@
                     :class='{ "btn-primary": picking }'
                     @click='lookupPoint'
                 >
-                    <IconMapPin :size='16' />&nbsp;{{ picking ? "Click the map…" : "Tap a spot: elevation, address, photos" }}
+                    <IconMapPin :size='16' />&nbsp;{{ picking ? "Click the map…" : "Tap a spot: elevation, street address, photos" }}
                 </button>
                 <div
                     v-if='pointResult'
@@ -244,6 +349,17 @@
                         <div v-if='pointResult.elevation_m !== null'>
                             Elevation <strong>{{ pointResult.elevation_m }} m</strong>
                             ({{ Math.round(pointResult.elevation_m * 3.28084) }} ft)
+                        </div>
+                        <div
+                            v-if='pointResult.street_address'
+                            class='user-select-all'
+                            :title='pointResult.street_address.exact ? "Nearest mapped house address" : "No house number mapped nearby; nearest street"'
+                        >
+                            <strong>{{ pointResult.street_address.label }}</strong>
+                            <span class='text-secondary'>
+                                {{ pointResult.street_address.exact ? "" : "(street only)" }}
+                                {{ pointResult.street_address.distance_m != null ? `· ${Math.round(pointResult.street_address.distance_m)} m away` : "" }}
+                            </span>
                         </div>
                         <div v-if='pointResult.address'>
                             Near {{ pointResult.address.label }}
@@ -277,7 +393,7 @@
                     </div>
                 </div>
                 <div class='small text-secondary mt-3'>
-                    Aleph {{ info.version }} · open data only: {{ info.imagery?.name ?? "no imagery" }}, AWS Terrain Tiles,
+                    Aleph {{ info.version }} · open data only: {{ selectedSource?.name ?? info.imagery?.name ?? "no imagery" }}, AWS Terrain Tiles,
                     © OpenStreetMap contributors{{ info.layers.includes("photos") ? ", Mapillary (CC BY-SA)" : "" }}.
                 </div>
             </template>
@@ -288,16 +404,22 @@
 <script setup lang='ts'>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 import {
-    IconDownload, IconMap, IconMapPin, IconPackage, IconRefresh, IconSquare, IconTrash, IconViewfinder,
+    IconArrowsHorizontal, IconCamera, IconDownload, IconMap, IconMapPin, IconPackage, IconRefresh, IconRoad, IconSquare,
+    IconTrash, IconViewfinder,
 } from '@tabler/icons-vue';
 // Internal reach-in: CloudTAK's standard menu-panel chrome (header, back button), so the panel
 // looks native. Re-verify the path on CloudTAK upgrades (AGENTS.md §4).
 import MenuTemplate from '../../../src/components/CloudTAK/util/MenuTemplate.vue';
 import * as aleph from '../lib/client.ts';
 import { areaKm2, featureAreas, mapViewArea, type AreaCandidate } from '../lib/area.ts';
-import { cancelInteraction, drawRectangle, hideJob, isShown, pickPoint, showDraft, showJob, zoomTo } from '../lib/map-layers.ts';
-import type { AlephInfo, Estimate, Job, LayerName, LayerProgress, Polygon, PointResult } from '../lib/types.ts';
+import {
+    availableDatasets, cancelInteraction, DATASETS, drawRectangle, hasMapData, hideJob, onTileTrouble, pickPoint, reloadTiles,
+    setJobDatasets, shownDatasets, showDraft, showJob, zoomTo, type Dataset,
+} from '../lib/map-layers.ts';
+import { onSwipeChange, setSwipeFraction, startSwipe, stopSwipe, swipeState, type SwipeState } from '../lib/swipe.ts';
+import type { AlephInfo, Estimate, ImagerySource, Job, LayerName, LayerProgress, Polygon, PointResult } from '../lib/types.ts';
 
+const DATASET_LABELS = Object.fromEntries(DATASETS.map((d) => [d.key, d.label])) as Record<Dataset, string>;
 const LAYER_LABELS: Record<LayerName, string> = {
     imagery: 'Imagery (MBTiles)',
     elevation: 'Elevation (DTED + GeoTIFF)',
@@ -319,17 +441,30 @@ const zoom = ref(17);
 const name = ref('');
 const estimateResult = ref<Estimate | null>(null);
 const jobs = ref<Job[]>([]);
-const shown = reactive<Record<string, boolean>>({});
+const shown = reactive<Record<string, Dataset[]>>({});     // datasets of each capture on the map
+const tileTrouble = ref<string[]>([]);
+const unsubscribeTiles = onTileTrouble((ids) => {
+    tileTrouble.value = ids;
+});
 const drawing = ref(false);
 const picking = ref(false);
 const submitting = ref(false);
 const pointResult = ref<PointResult | null>(null);
+const compare = ref<SwipeState | null>(swipeState());
+const unsubscribeSwipe = onSwipeChange((state) => {
+    compare.value = state;
+});
 let timer: ReturnType<typeof setInterval> | null = null;
 
 const areaKm = computed(() => (area.value ? areaKm2(area.value) : 0));
+const imagerySource = ref('');
+// Services before 0.1.4 don't list sources: the list is empty, no picker shows, and they use their default.
+const imagerySources = computed<ImagerySource[]>(() => info.value?.imagery_sources ?? []);
+const selectedSource = computed(() => imagerySources.value.find((s) => s.id === imagerySource.value) ?? null);
 const zoomChoices = computed(() => {
-    const max = info.value?.imagery?.max_zoom ?? 18;
-    return [15, 16, 17, 18, 19].filter((z) => z <= max);
+    const max = selectedSource.value?.max_zoom ?? info.value?.imagery?.max_zoom ?? 18;
+    const low = Math.max(12, max - 4);
+    return Array.from({ length: max - low + 1 }, (_, i) => low + i);
 });
 const canSubmit = computed(() => Boolean(area.value && layers.value.length && !submitting.value
     && (!estimateResult.value || estimateResult.value.allowed)));
@@ -400,7 +535,40 @@ function useCandidate(): void {
 
 function request(): aleph.CaptureRequest | null {
     if (!area.value || !layers.value.length) return null;
-    return { area: area.value, layers: layers.value, name: name.value || undefined, options: { imagery_zoom: zoom.value } };
+    const options: aleph.CaptureRequest['options'] = { imagery_zoom: zoom.value };
+    if (imagerySource.value) options.imagery_source = imagerySource.value;
+    return { area: area.value, layers: layers.value, name: name.value || undefined, options };
+}
+
+/** A new source can't go as fine as the last one: keep the zoom inside its range. */
+function onSourceChange(): void {
+    const choices = zoomChoices.value;
+    if (!choices.includes(zoom.value)) zoom.value = choices[choices.length - 1];
+    void refreshEstimate();
+}
+
+/** What ticking a layer actually downloads, in one line. */
+function layerDescription(layer: LayerName): string {
+    const level = info.value?.dted_level ?? 2;
+    switch (layer) {
+    case 'imagery':
+        return 'Photo imagery of the area as MBTiles (opens in ATAK/WinTAK overlays). Pick the source below.';
+    case 'elevation':
+        return `AWS Terrain Tiles (USGS 3DEP in the US, SRTM elsewhere) → DTED level ${level} cells`
+            + ` (~${level === 2 ? 30 : 90} m posts) + a GeoTIFF; the ATAK/WinTAK plugins merge it into their elevation data.`;
+    case 'osm':
+        return 'OpenStreetMap via Geofabrik: roads, trails, railways, power lines, waterways, lakes, buildings and'
+            + ' airfields → KMZ for TAK (+ GeoJSON for this map).';
+    case 'photos':
+        return 'Mapillary street-level photos taken inside the area (CC BY-SA) → TAK map markers with each photo attached.';
+    }
+    return '';
+}
+
+/** The imagery source a finished capture used (for its preview attribution and legend). */
+function imageryName(job: Job): string | undefined {
+    const used = job.progress.imagery?.stats?.source;
+    return typeof used === 'string' ? used : info.value?.imagery?.name;
 }
 
 async function refreshEstimate(): Promise<void> {
@@ -421,7 +589,7 @@ async function refreshEstimate(): Promise<void> {
 async function refreshJobs(): Promise<void> {
     try {
         jobs.value = await aleph.listJobs();
-        for (const job of jobs.value) shown[job.id] = isShown(job);
+        for (const job of jobs.value) shown[job.id] = job.links ? shownDatasets(job.id) : [];
     } catch (err) {
         error.value = errorText(err);
     }
@@ -442,19 +610,47 @@ async function submit(): Promise<void> {
     }
 }
 
-function toggleOnMap(job: Job): void {
-    if (shown[job.id]) {
-        hideJob(job.id);
-        shown[job.id] = false;
-    } else {
-        showJob(job, info.value?.imagery?.name);
-        shown[job.id] = true;
-        zoomTo(job.area);
+function isOn(job: Job, dataset: Dataset): boolean {
+    return (shown[job.id] ?? []).includes(dataset);
+}
+
+/** Switch one dataset of a capture on or off; the first one switched on zooms to the capture. */
+function toggleDataset(job: Job, dataset: Dataset): void {
+    const current = shown[job.id] ?? [];
+    const next = current.includes(dataset) ? current.filter((d) => d !== dataset) : [...current, dataset];
+    setJobDatasets(job, next, imageryName(job));
+    shown[job.id] = shownDatasets(job.id);
+    if (!current.length && next.length) zoomTo(job.area);
+}
+
+/** Imagery tiles that still failed after the service's automatic retry (API.md "Tiles that fail"). */
+function failedTiles(job: Job): number {
+    return job.progress.imagery?.stats?.failed_tiles ?? 0;
+}
+
+/** The capture's area becomes a slider: capture west of the divider, base map east of it. */
+function toggleCompare(job: Job): void {
+    if (compare.value?.jobId === job.id) {
+        stopSwipe();
+        return;
     }
+    if (!(shown[job.id] ?? []).some((d) => d !== 'photos')) {
+        showJob(job, imageryName(job));               // nothing to compare yet: switch everything on
+        shown[job.id] = shownDatasets(job.id);
+    }
+    zoomTo(job.area);
+    startSwipe(job, imageryName(job));
+}
+
+function onCompareInput(event: Event): void {
+    setSwipeFraction(Number((event.target as HTMLInputElement).value) / 100);
 }
 
 async function retry(job: Job): Promise<void> {
     try {
+        // The preview would show stale gaps; it's offered again once the retry completes.
+        hideJob(job.id);
+        shown[job.id] = [];
         await aleph.retryJob(job.id);
         await refreshJobs();
     } catch (err) {
@@ -498,7 +694,9 @@ onMounted(async () => {
         }
         info.value = result;
         layers.value = result.layers.filter((l) => l !== 'photos');
+        imagerySource.value = result.imagery_sources?.find((s) => s.default)?.id ?? '';
         zoom.value = result.default_imagery_zoom;
+        if (!zoomChoices.value.includes(zoom.value)) zoom.value = zoomChoices.value[zoomChoices.value.length - 1];
         candidates.value = await featureAreas();
     } catch (err) {
         error.value = errorText(err);
@@ -510,7 +708,10 @@ onMounted(async () => {
     }, POLL_MS);
 });
 
+// The compare outlives the panel (like shown captures); its map handle keeps working.
 onUnmounted(() => {
+    unsubscribeSwipe();
+    unsubscribeTiles();
     if (timer) clearInterval(timer);
     cancelInteraction();
     showDraft(null);
