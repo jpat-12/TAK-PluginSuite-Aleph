@@ -1,3 +1,21 @@
+# Private files, SDK files and builds that must never be committed
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+*.har
+*.pcap
+main.jar
+atak-gradle-takdev.jar
+*.wpk
+WinTAK*.dll
+*.snk
+node_modules/
+CoreConfig.xml
+
 # ── Build output ────────────────────────────────────────────────────────────
 # APKs ship through GitHub Releases / the TAK.gov pipeline, never git.
 *.apk
