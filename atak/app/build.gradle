@@ -93,12 +93,14 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    // Signed with the stock ATAK SDK dev key straight out of the SDK directory, so there is
-    // no keystore to copy or commit. A real release key (TAK.gov third-party pipeline)
-    // replaces this before anything is fielded.
+    // Signed with the stock ATAK SDK dev key, so there is no keystore to copy or commit. A real
+    // release key (TAK.gov third-party pipeline) replaces this before anything is fielded.
     signingConfigs {
         sdkDebug {
-            storeFile file("${atakSdkPath}/android_keystore")
+            // Local build: the SDK ships android_keystore. Pipeline build (no atak.sdk.path):
+            // takdev puts the same dev keystore in buildDir.
+            storeFile(atakSdkPath ? file("${atakSdkPath}/android_keystore")
+                                  : file("${buildDir}/android_keystore"))
             storePassword "tnttnt"
             keyAlias "wintec_mapping"
             keyPassword "tnttnt"
@@ -139,6 +141,14 @@ android {
         applicationVariants.all { variant ->
             variant.resValue "string", "versionName", variant.versionName
             buildConfigField 'String', 'ATAK_PACKAGE_NAME', '"com.atakmap.app.civ"'
+        }
+    }
+
+    // Play's app archiving re-signs the APK on device; ATAK's plugin signature check then fails
+    // and the plugin won't load. takdevLint refuses release builds without this.
+    bundle {
+        storeArchive {
+            enable = false
         }
     }
 
