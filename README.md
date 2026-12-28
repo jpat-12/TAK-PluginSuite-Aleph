@@ -16,6 +16,17 @@ from a web page.
 > haven't been tested on a phone, in a running WinTAK or in a live CloudTAK. Details:
 > [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md#status). What changed: [CHANGELOG.md](CHANGELOG.md).
 
+## What it looks like
+
+![ATAK with the Aleph panel open: the area Search sector 3 chosen on the map, layers with their estimated sizes, a Capture area button, and a finished capture with a Download and import button](docs/images/atak-panel.png)
+
+*ATAK: choose an area and layers, start the capture, then import the finished package. Simulated: the plugin's own
+panel beside a drawn map, made-up captures.*
+
+![CloudTAK with the Aleph Capture panel: the same area and layer choices, a running capture with its progress, and a finished one with Imagery, OSM, Compare and download buttons](docs/images/cloudtak-panel.png)
+
+*CloudTAK: the same steps in a web browser. The real panel beside a drawn map, made-up captures.*
+
 ## How it works
 
 ```mermaid
