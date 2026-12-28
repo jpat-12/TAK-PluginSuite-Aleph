@@ -40,12 +40,9 @@ service/data/
 data/
 
 # ── takdev / IDE / Python state ──────────────────────────────────────────────
-# takdev regenerates plugin.properties and the repackage rules on every build; only its lint
-# AAR is tracked (the build needs it and it isn't downloadable without TAK.gov credentials).
-atak/.takdev/*
-!atak/.takdev/aars/
-atak/.takdev/aars/*
-!atak/.takdev/aars/takdevlint.aar
+# takdev writes this folder again on every build, from the build tools in your own ATAK SDK.
+atak/.takdev/
+*.aar
 atak/app/proguard-gradle-repackage.txt
 .idea/
 *.iml
